@@ -3,7 +3,7 @@ EasyGait :
 
 @Author : Designed by Kai-Tang T., implemented with the assistance of Gemini AI (and Validated by KT).'
 
-@LastUpdate : 8/4/2026
+@LastUpdate : 8/8/2026
 
 @UpdateLog:
 
@@ -19,11 +19,10 @@ EasyGait :
 
 * 8/4/26 : Added TkMessageBox instruction prompts when the maximum required point count for a hind paw is reached. If points are removed and the maximum count is reached again, the instruction prompt will reappear.
 
-* 
+* 8/8/26 : Added .csv output of plotted coordinates and output a .jpg file with the coordinates overlayed with first frame.
 '''
 
 import cv2
-import numpy as np
 import os
 import math
 import pandas as pd
@@ -384,7 +383,91 @@ def main():
         # Save to localized disk location
         final_df.to_csv(output_file, index=False)
         print(f"\nAnalysis Saved Successfully to: {output_file}")
+        
+        save_coordinates_and_trajectory_snapshot(video_dir, muid, first_frame_resized, clicked_points, cm_per_pixel, pts_per_side, max_right_idx, max_left_idx)
+        
         tkMessageBox.showinfo("Success", f"Metrics updated for MUID (Video): {muid}\nFile Location: {output_file}")
+
+
+def save_coordinates_and_trajectory_snapshot(video_dir, muid, base_frame, clicked_points, cm_per_pixel, pts_per_side, max_right_idx, max_left_idx):
+    # 1. Output CSV with all click points and coordinates
+    rows = []
+    
+    # Calibration
+    for i, pt in enumerate(clicked_points[:2]):
+        rows.append({
+            'MUID': muid,
+            'Stage': 'Calibration',
+            'Point_Label': f'Cal_{i + 1}',
+            'Frame': pt[2],
+            'Pixel_X': pt[0],
+            'Pixel_Y': pt[1],
+            'Calibrated_X_cm': pt[0] * cm_per_pixel,
+            'Calibrated_Y_cm': pt[1] * cm_per_pixel
+        })
+        
+    # Hind Right (Blue)
+    right_pts = clicked_points[2:max_right_idx]
+    for i, pt in enumerate(right_pts):
+        rows.append({
+            'MUID': muid,
+            'Stage': 'Hind_Right',
+            'Point_Label': f'R{i + 1}',
+            'Frame': pt[2],
+            'Pixel_X': pt[0],
+            'Pixel_Y': pt[1],
+            'Calibrated_X_cm': pt[0] * cm_per_pixel,
+            'Calibrated_Y_cm': pt[1] * cm_per_pixel
+        })
+        
+    # Hind Left (Red)
+    left_pts = clicked_points[max_right_idx:max_left_idx]
+    for i, pt in enumerate(left_pts):
+        rows.append({
+            'MUID': muid,
+            'Stage': 'Hind_Left',
+            'Point_Label': f'L{i + 1}',
+            'Frame': pt[2],
+            'Pixel_X': pt[0],
+            'Pixel_Y': pt[1],
+            'Calibrated_X_cm': pt[0] * cm_per_pixel,
+            'Calibrated_Y_cm': pt[1] * cm_per_pixel
+        })
+
+    csv_path = os.path.join(video_dir, f"{muid}_coordinates.csv")
+    pd.DataFrame(rows).to_csv(csv_path, index=False)
+    print(f"Coordinates CSV saved to: {csv_path}")
+
+    # 2. Output JPG of first frame with plotted coordinates
+    img_out = base_frame.copy()
+
+    # Draw Calibration Points and Line (Green line)
+    if len(clicked_points) >= 2:
+        cv2.circle(img_out, (clicked_points[0][0], clicked_points[0][1]), 5, (0, 0, 255), -1)
+        cv2.putText(img_out, "Cal 1", (clicked_points[0][0] + 8, clicked_points[0][1] + 5), cv2.FONT_HERSHEY_SIMPLEX, 0.4, (0, 0, 255), 1)
+        cv2.circle(img_out, (clicked_points[1][0], clicked_points[1][1]), 5, (0, 0, 255), -1)
+        cv2.putText(img_out, "Cal 2", (clicked_points[1][0] + 8, clicked_points[1][1] + 5), cv2.FONT_HERSHEY_SIMPLEX, 0.4, (0, 0, 255), 1)
+        cv2.line(img_out, (clicked_points[0][0], clicked_points[0][1]), (clicked_points[1][0], clicked_points[1][1]), (0, 255, 0), 2)
+
+    # Draw Right Paw Trajectory (Blue: (255, 0, 0))
+    for j in range(len(right_pts)):
+        pt = right_pts[j]
+        cv2.circle(img_out, (pt[0], pt[1]), 6, (255, 0, 0), -1)
+        cv2.putText(img_out, f"R{j + 1}", (pt[0] + 8, pt[1]), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 0, 0), 2)
+        if j > 0:
+            cv2.line(img_out, (right_pts[j - 1][0], right_pts[j - 1][1]), (pt[0], pt[1]), (255, 0, 0), 2)
+
+    # Draw Left Paw Trajectory (Red: (0, 0, 255))
+    for k in range(len(left_pts)):
+        pt = left_pts[k]
+        cv2.circle(img_out, (pt[0], pt[1]), 6, (0, 0, 255), -1)
+        cv2.putText(img_out, f"L{k + 1}", (pt[0] + 8, pt[1]), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 255), 2)
+        if k > 0:
+            cv2.line(img_out, (left_pts[k - 1][0], left_pts[k - 1][1]), (pt[0], pt[1]), (0, 0, 255), 2)
+
+    jpg_path = os.path.join(video_dir, f"{muid}_trajectory.jpg")
+    cv2.imwrite(jpg_path, img_out)
+    print(f"Plotted trajectory snapshot saved to: {jpg_path}")
 
 
 if __name__ == '__main__':
