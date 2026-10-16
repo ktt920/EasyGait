@@ -20,6 +20,8 @@ EasyGait :
 * 8/4/26 : Added TkMessageBox instruction prompts when the maximum required point count for a hind paw is reached. If points are removed and the maximum count is reached again, the instruction prompt will reappear.
 
 * 8/8/26 : Added .csv output of plotted coordinates and output a .jpg file with the coordinates overlayed with first frame.
+
+* 10/16/26 : Added more dynamic frame resize instead of hard-coded fixed frame resize.
 '''
 
 import cv2
@@ -108,7 +110,12 @@ def main():
         return
 
     #Resize the screeen so regardless of the size of the video, it can always be displayed on computer.
-    display_w, display_h = 800, 600
+    # Get original height and width of the frame
+    h, w = frame.shape[:2]
+    # Set desired width and calculate proportional height
+    display_w = 800
+    frameConvertRatio = display_w / w
+    display_h = int(frameConvertRatio* h)
     first_frame_resized = cv2.resize(frame, (display_w, display_h))
 
     # 3. Stage 1: Calibration (Points 1 & 2)
