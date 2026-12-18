@@ -3,7 +3,7 @@ EasyGait :
 
 @Author : Kai-Tang Tseng
 
-@LastUpdate : 12/11/2026
+@LastUpdate : 12/17/2026
 
 @UpdateLog:
 
@@ -24,6 +24,8 @@ EasyGait :
 * 10/16/26 : Added more dynamic frame resize instead of hard-coded fixed frame resize.
 
 * 12/11/26 : Fixed naming conventions from Base-Of-Support to Stride Width.
+
+* 12/17/26 : Added calibration loading (with "L" key). This can load a .csv file that is generated for every new calibration and can extract the original point's location and real world distance and save them within EasyGait calculation / trajectory overlays.
 '''
 
 import cv2
@@ -61,8 +63,72 @@ def mouse_callback(event, x, y, flags, param):
             print(f"Captured Hind Left Print #{len(clicked_points) - max_right_idx} at frame {frame_idx}")
 
 
+def load_calibration_from_csv():
+    """Load calibration points and real-world distance from a CSV file."""
+    csv_path = filedialog.askopenfilename(
+        title="Select Calibration CSV File",
+        filetypes=[("CSV files", "*.csv"), ("All files", "*.*")]
+    )
+    if not csv_path:
+        return None
+
+    df = pd.read_csv(csv_path)
+    if df.empty:
+        return None
+
+    if {"Cal_Index_1", "Cal_Index_2", "Real_World_Distance_cm"}.issubset(df.columns):
+        row = df.iloc[0]
+        pt1 = tuple(int(v) for v in eval(str(row["Cal_Index_1"])))
+        pt2 = tuple(int(v) for v in eval(str(row["Cal_Index_2"])))
+        pt1 = (pt1[0], pt1[1], 0) if len(pt1) == 2 else pt1
+        pt2 = (pt2[0], pt2[1], 0) if len(pt2) == 2 else pt2
+        real_distance_cm = float(row["Real_World_Distance_cm"])
+        return pt1, pt2, real_distance_cm
+
+    if {"Stage", "Pixel_X", "Pixel_Y"}.issubset(df.columns):
+        cal_df = df[df["Stage"] == "Calibration"]
+        if len(cal_df) >= 2:
+            r1, r2 = cal_df.iloc[0], cal_df.iloc[1]
+            pt1 = (int(r1["Pixel_X"]), int(r1["Pixel_Y"]), int(r1.get("Frame", 0)))
+            pt2 = (int(r2["Pixel_X"]), int(r2["Pixel_Y"]), int(r2.get("Frame", 0)))
+            if "Calibration_Ratio_cm_per_px" in df.columns:
+                ratio = float(df.iloc[0]["Calibration_Ratio_cm_per_px"])
+                real_distance_cm = ratio * math.hypot(pt2[0] - pt1[0], pt2[1] - pt1[1])
+            else:
+                real_distance_cm = simpledialog.askfloat(
+                    "Calibration Scale", "Enter real-world distance in cm:", minvalue=0.001
+                )
+            if real_distance_cm and real_distance_cm > 0:
+                return pt1, pt2, real_distance_cm
+    return None
+
+
+def save_calibration_csv(video_dir, muid, pt1, pt2, pixel_distance, real_distance_cm, cm_per_pixel):
+    """Export two-row calibration CSV when new_calibration is True."""
+    cal_index_1 = f"({int(pt1[0])}, {int(pt1[1])})"
+    cal_index_2 = f"({int(pt2[0])}, {int(pt2[1])})"
+    cal_rows = [
+        {
+            "MUID": str(muid),
+            "Calibration_Ratio_cm_per_px": cm_per_pixel,
+            "Cal_Index_1": cal_index_1,
+            "Cal_Index_2": cal_index_2,
+            "Pixel_Distance": pixel_distance,
+            "Real_World_Distance_cm": real_distance_cm,
+        },
+        {
+            "MUID": str(muid),
+            "Calibration_Ratio_cm_per_px": cm_per_pixel,
+            "Cal_Index_1": cal_index_1,
+            "Cal_Index_2": cal_index_2,
+            "Pixel_Distance": pixel_distance,
+            "Real_World_Distance_cm": real_distance_cm,
+        },
+    ]
+    pd.DataFrame(cal_rows).to_csv(os.path.join(video_dir, f"{muid}_calibration.csv"), index=False)
+
 def main():
-    global clicked_points, current_stage, frame_idx, pts_per_side, max_right_idx, max_left_idx
+    global clicked_points, current_stage, frame_idx, pts_per_side, max_right_idx, max_left_idx, new_calibration
 
     # 1. Select Video File
     root = tk.Tk()
@@ -149,25 +215,41 @@ def main():
 
         # Once two points are clicked and press enter, finish the Calibration settings
         if key == 13 and len(clicked_points) == 2:  # ENTER
-            break
+            # Prompt user for real world distance of the drawn scale
+            real_distance_cm = simpledialog.askfloat("Calibration Scale", "Enter real-world distance in cm:", minvalue=0.001)
+            if real_distance_cm is None or real_distance_cm <= 0:
+                    print("Invalid calibration. Exiting.")
+                    cv2.destroyAllWindows()
+                    cap.release()
+                    return
+            else:
+                new_calibration = True
+                break
+
         # If press the button C regardless of capitalization, it can undo the last point
         elif key == ord('c') or key == ord('C'):
             if len(clicked_points) > 0:
                 clicked_points.pop()
                 print("Last calibration point removed.")
 
+        elif key == ord('l') or key == ord('L'):
+            loaded = load_calibration_from_csv()
+            if loaded is not None and len(loaded) == 3 and all(v is not None for v in loaded):
+                pt1, pt2, real_distance_cm = loaded
+                clicked_points = [pt1, pt2]
+                new_calibration = False
+                break
+            else:
+                tkMessageBox.showwarning(
+                    "Invalid Calibration",
+                    "No valid calibration set found. Please perform manual calibration."
+                )
+
     # Calculate Pixel Distance between the two points.
     (cx1, cy1, _), (cx2, cy2, _) = clicked_points[0], clicked_points[1]
     pixel_distance = math.sqrt((cx2 - cx1) ** 2 + (cy2 - cy1) ** 2)
 
-    # Prompt user for real world distance of the drawn scale
-    real_distance_cm = simpledialog.askfloat("Calibration Scale", "Enter real-world distance in cm:", minvalue=0.001)
-
-    if real_distance_cm is None or real_distance_cm <= 0:
-        print("Invalid calibration. Exiting.")
-        cv2.destroyAllWindows()
-        cap.release()
-        return
+ 
 
     # Calculate the convertion ratio between Pixel Distance and Real Distance. With this calibration
     # Any data generated in pixel distance can multiply this conversion ratio to output real world distance (cm).
@@ -395,6 +477,10 @@ def main():
         
         save_coordinates_and_trajectory_snapshot(video_dir, muid, first_frame_resized, clicked_points, cm_per_pixel, pts_per_side, max_right_idx, max_left_idx)
         
+        # Inside export block:
+        if new_calibration:
+            save_calibration_csv(video_dir, muid, clicked_points[0], clicked_points[1], pixel_distance, real_distance_cm, cm_per_pixel)
+
         tkMessageBox.showinfo("Success", f"Metrics updated for MUID (Video): {muid}\nFile Location: {output_file}")
 
 
